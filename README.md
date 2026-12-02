@@ -23,6 +23,19 @@ The app targets **iOS and iPadOS 26 or later**. The project was built and tested
 
 On iPhone, the lab keeps the last supported pose when you turn the device upside down. On iPad, you can also test upside-down portrait. Hold the device at an angle where it can detect a pose. The lab keeps its last supported pose when the device is flat or face down.
 
+## Watch the rotation
+
+These clips were recorded on an iPhone simulator. In the first two, the simulator goes from portrait to landscape and back. Compare the **iOS** readout and the system turn count.
+
+| World only | System |
+| --- | --- |
+| <img src="docs/rotation-demos/world-only.gif" alt="The road and controls rotate sideways and back while iOS stays in portrait and the system turn count stays at zero" width="235"> | <img src="docs/rotation-demos/system.gif" alt="The entire interface rotates to landscape and back, and the system turn count increases" width="235"> |
+| The road and controls turn inside the locked interface. [MP4, 4 seconds](docs/rotation-demos/world-only.mp4) | UIKit rotates the interface and the system turn count increases. [MP4, 5 seconds](docs/rotation-demos/system.mp4) |
+
+**No animation.** In this successful landscape-to-portrait handoff, the road turns first. Then the **iOS** readout changes to portrait and reports **Interface matched**. The capture starts in landscape, so the portrait result appears sideways in the recording. [MP4, 3 seconds](docs/rotation-demos/no-animation.mp4)
+
+<img src="docs/rotation-demos/no-animation.gif" alt="The road turns from landscape toward portrait, then the readout changes to portrait and reports Interface matched" width="280">
+
 ## Rotation modes
 
 The two rows at the top form one mode selector. The highlighted option is active. **World only** is selected at launch.

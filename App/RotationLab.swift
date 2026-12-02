@@ -178,7 +178,7 @@ final class LabController: UIViewController {
             label.clipsToBounds = true
             hud.addSubview(label)
         }
-        titleLabel.text = "ROTATION LAB 1.2"
+        titleLabel.text = "iOS Rotation Lab 1.2"
         titleLabel.font = .boldSystemFont(ofSize: 16)
         titleLabel.textColor = .systemYellow
         readout.font = .monospacedSystemFont(ofSize: 11, weight: .medium)

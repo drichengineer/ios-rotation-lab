@@ -1,6 +1,6 @@
 # iOS Rotation Lab
 
-Rotation Lab is a UIKit and Metal experiment for comparing how iPhone and iPad apps handle orientation changes. It requires iOS or iPadOS 26 or later. Open the app with **ROTATION LAB 1.2** at the top. Use full screen on iPad and turn off Orientation Lock in Control Center for the initial comparison. The in-app **LOCKED** readout reports the scene lock requested by the lab.
+iOS Rotation Lab is a UIKit and Metal experiment for comparing how iPhone and iPad apps handle orientation changes. It requires iOS or iPadOS 26 or later. Open the app with **iOS Rotation Lab 1.2** at the top. Use full screen on iPad and turn off Orientation Lock in Control Center for the initial comparison. The in-app **LOCKED** readout reports the scene lock requested by the lab.
 
 ## Compare the five modes
 
@@ -14,7 +14,7 @@ Rotation Lab is a UIKit and Metal experiment for comparing how iPhone and iPad a
 
 For each mode, start in portrait and turn to both landscapes, returning to portrait between turns. In the three handoff modes the road takes about 0.9 seconds to turn by default. Watch for a black flash, a second spin or a jump as the iOS orientation changes. When the readout settles, swipe up from the bottom edge as you are now holding the device. Reopen the lab to try the next direction or mode. The **exits** counter increments when the app enters the background. On iPhone models with a physical Home button, use a Face ID iPhone to test the Home swipe.
 
-On iPhone, rotating into upside-down portrait holds the last supported pose. On iPad, upside-down portrait remains available. Rotation Lab 1.2 holds the Metal drawable at the same size through a quarter turn and updates the road and controls together so UIKit can reuse the previous frame during the orientation switch.
+On iPhone, rotating into upside-down portrait holds the last supported pose. On iPad, upside-down portrait remains available. iOS Rotation Lab 1.2 holds the Metal drawable at the same size through a quarter turn and updates the road and controls together so UIKit can reuse the previous frame during the orientation switch.
 
 The readout shows the effective iOS orientation, lock state, UIKit's reported duration when available, and distance traveled. The UIKit time is omitted when no transition duration was reported for the current handoff. `Documents/rotation-lab.json` in the lab's app container retains recent scene and background events. The road remains active through turns. **Turn left / Turn right** and **Follow device** preview the original World Only mode. Use the slider to compare different turn durations.
 

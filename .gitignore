@@ -1,0 +1,12 @@
+.DS_Store
+RotationLab.xcodeproj/xcuserdata/
+RotationLab.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/
+build/
+*.xcresult
+*.mobileprovision
+*.p12
+*.p8
+*.pfx
+.env
+.env.*

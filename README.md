@@ -25,7 +25,7 @@ On iPhone, the lab keeps the last supported pose when you turn the device upside
 
 ## Watch the rotation
 
-These clips show version **1.3** on an iPhone 16 Pro Max simulator with **Turn duration** set to **1.50 seconds**. That setting controls the Metal turn in **World only** and the app-driven part of **No animation**. **System** uses UIKit’s own timing. The first two clips turn from portrait to landscape and back.
+These clips show version **1.3** on an iPhone SE (3rd generation) simulator with **Turn duration** set to **1.50 seconds**. That setting controls the Metal turn in **World only** and the app-driven part of **No animation**. **System** uses UIKit’s own timing. The first two clips turn from portrait to landscape and back. Open the MP4 links for 60 fps playback.
 
 | World only | System |
 | --- | --- |
@@ -34,7 +34,7 @@ These clips show version **1.3** on an iPhone 16 Pro Max simulator with **Turn d
 
 **No animation.** The road and menu turn together from landscape to portrait. The readout then shows **Interface matched** and reports **UIKit 0.000s** for the handoff. [No animation MP4](docs/rotation-demos/no-animation.mp4)
 
-<img src="docs/rotation-demos/no-animation.gif" alt="The road turns from landscape toward portrait, then the readout changes to portrait and reports Interface matched" width="280">
+<img src="docs/rotation-demos/no-animation.gif" alt="The road turns from landscape toward portrait, then the readout changes to portrait and reports Interface matched" width="260">
 
 ## Rotation modes
 

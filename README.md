@@ -1,8 +1,8 @@
 # iOS Rotation Lab
 
-What happens if an app rotates its own content before iOS rotates the interface? iOS Rotation Lab lets you compare both kinds of rotation on iPhone and iPad. A moving Metal road makes visual jumps easy to spot, and the on-screen readout tells you when the system interface actually turns. Use it to compare the animation, check for a flash, and see which edge the Home gesture follows.
+What happens if an app rotates its own content before iOS rotates the interface? iOS Rotation Lab 1.3 lets you compare both kinds of rotation on iPhone and iPad. Metal draws the road, cars, and menus in one frame. The on-screen readout shows when UIKit adopts the new orientation and which edge the Home gesture follows.
 
-<img src="docs/rotation-lab-iphone.png" alt="iOS Rotation Lab in portrait, showing the two rows of modes, diagnostic readout, duration slider, manual turn buttons, and Pause road button" width="330">
+<img src="docs/rotation-lab-iphone.png" alt="iOS Rotation Lab 1.3 in portrait with World only selected and the turn duration set to 1.50 seconds" width="330">
 
 ## Get the app running
 
@@ -25,14 +25,14 @@ On iPhone, the lab keeps the last supported pose when you turn the device upside
 
 ## Watch the rotation
 
-These iPhone simulator clips predate the current menu animation. In the first two, the simulator goes from portrait to landscape and back. Compare the **iOS** readout and the system turn count.
+These clips show version **1.3** on an iPhone 16 Pro Max simulator with **Turn duration** set to **1.50 seconds**. That setting controls the Metal turn in **World only** and the app-driven part of **No animation**. **System** uses UIKit’s own timing. The first two clips turn from portrait to landscape and back.
 
 | World only | System |
 | --- | --- |
 | <img src="docs/rotation-demos/world-only.gif" alt="The road and controls rotate sideways and back while iOS stays in portrait and the system turn count stays at zero" width="235"> | <img src="docs/rotation-demos/system.gif" alt="The entire interface rotates to landscape and back, and the system turn count increases" width="235"> |
-| The road and controls turn inside the locked interface. [MP4, 4 seconds](docs/rotation-demos/world-only.mp4) | UIKit rotates the interface and the system turn count increases. [MP4, 5 seconds](docs/rotation-demos/system.mp4) |
+| The road and menu turn together inside the locked interface. [World only MP4](docs/rotation-demos/world-only.mp4) | UIKit rotates the interface and the system turn count increases. [System MP4](docs/rotation-demos/system.mp4) |
 
-**No animation.** In this successful landscape-to-portrait handoff, the road turns first. Then the **iOS** readout changes to portrait and reports **Interface matched**. The capture starts in landscape, so the portrait result appears sideways in the recording. [MP4, 3 seconds](docs/rotation-demos/no-animation.mp4)
+**No animation.** The road and menu turn together from landscape to portrait. The readout then shows **Interface matched** and reports **UIKit 0.000s** for the handoff. [No animation MP4](docs/rotation-demos/no-animation.mp4)
 
 <img src="docs/rotation-demos/no-animation.gif" alt="The road turns from landscape toward portrait, then the readout changes to portrait and reports Interface matched" width="280">
 

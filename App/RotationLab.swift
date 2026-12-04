@@ -92,6 +92,10 @@ final class LabController: UIViewController {
 
     private let road = RoadSurface()
     private let hud = PassthroughHUD()
+    private let menu = PassthroughHUD()
+    // UIKit animates this guide on its own rotation curve. Its x position is
+    // the native angle in radians, including while a transition is interrupted.
+    private let nativeTurnGuide = UIView()
     private let titleLabel = UILabel()
     private let readout = UILabel()
     private let mode = UISegmentedControl(items: LabMode.controls.map(\.rawValue))
@@ -108,10 +112,11 @@ final class LabController: UIViewController {
     private var angle: CGFloat = 0
     private var startAngle: CGFloat = 0
     private var target: CGFloat = 0
-    private var turnElapsed: Double = 0
+    private var turnProgress: Double = 1
     private var manualPose: LabPose?
     private var physicalPose: LabPose?
     private var selectedMode: LabMode = .world
+    private var returningToSystem = false
     private var handoff: Handoff?
     private var handoffAttempts = 0
     private var attemptedPose: LabPose?
@@ -128,6 +133,13 @@ final class LabController: UIViewController {
     private var lastNative: UIInterfaceOrientation = .unknown
     private var nativeChanges = 0
     private var logicalSize = CGSize.zero
+    private var menuSafeMargin: CGFloat?
+    private var menuLayout: MenuLayout?
+    private var previousHint = ""
+    private var hintChangedAt: CFTimeInterval = 0
+    private var manualFadeStart: CFTimeInterval = 0
+    private var manualFadeFrom: CGFloat = 1
+    private var settledFrameSubmitted = false
     private var active = true
     private var lastWrite: Double = -1
     private var touchCount = 0
@@ -140,7 +152,7 @@ final class LabController: UIViewController {
     private var nativeAngle: CGFloat {
         LabPose.allMatching(native)?.angle ?? 0
     }
-    private var worldAngle: CGFloat { followsWorld ? angle - nativeAngle : 0 }
+    private var worldAngle: CGFloat { followsWorld || returningToSystem ? angle - nativeAngle : 0 }
     private var allowedOrientations: UIInterfaceOrientationMask {
         traitCollection.userInterfaceIdiom == .phone ? .allButUpsideDown : .all
     }
@@ -155,47 +167,40 @@ final class LabController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .black
         view.clipsToBounds = true
+        nativeTurnGuide.isUserInteractionEnabled = false
+        view.addSubview(nativeTurnGuide)
         view.addSubview(road)
         hud.backgroundColor = .clear
         view.addSubview(hud)
+        hud.addSubview(menu)
+        // Keep native touch and accessibility behavior while Metal owns every
+        // visible pixel. A layer mask leaves the view hierarchy interactive.
+        menu.layer.mask = CALayer()
         mode.selectedSegmentIndex = 0
         mode.accessibilityIdentifier = "rotationMode"
         handoffMode.accessibilityIdentifier = "handoffMode"
         for control in [mode, handoffMode] {
             control.addTarget(self, action: #selector(modeChanged(_:)), for: .valueChanged)
-            control.backgroundColor = UIColor(white: 0.08, alpha: 0.95)
-            control.selectedSegmentTintColor = .systemYellow
-            control.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
-            control.setTitleTextAttributes([.foregroundColor: UIColor.black], for: .selected)
-            hud.addSubview(control)
+            menu.addSubview(control)
         }
         for label in [titleLabel, readout, speedLabel, hint] {
-            label.textColor = .white
             label.numberOfLines = 0
-            label.textAlignment = .center
-            label.backgroundColor = UIColor(white: 0.04, alpha: 0.82)
-            label.layer.cornerRadius = 8
-            label.clipsToBounds = true
-            hud.addSubview(label)
+            menu.addSubview(label)
         }
-        titleLabel.text = "iOS Rotation Lab 1.2"
-        titleLabel.font = .boldSystemFont(ofSize: 16)
-        titleLabel.textColor = .systemYellow
-        readout.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        titleLabel.text = ["iOS Rotation Lab", version].compactMap { $0 }.joined(separator: " ")
         readout.accessibilityIdentifier = "rotationDiagnostics"
-        hint.font = .systemFont(ofSize: 12, weight: .medium)
         speed.minimumValue = 0.25
         speed.maximumValue = 1.5
         speed.value = 0.9
-        speed.tintColor = .systemYellow
         speed.accessibilityLabel = "Rotation duration"
         speed.addTarget(self, action: #selector(speedChanged), for: .valueChanged)
-        hud.addSubview(speed)
-        speedLabel.font = .monospacedSystemFont(ofSize: 12, weight: .semibold)
+        menu.addSubview(speed)
         configure(left, "Turn left", #selector(manualLeft))
         configure(right, "Turn right", #selector(manualRight))
         configure(follow, "Follow device", #selector(followDevice))
         configure(pause, "Pause road", #selector(togglePause))
+        updateMenuMode(animated: false)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(steer(_:)))
         road.addGestureRecognizer(pan)
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -251,8 +256,17 @@ final class LabController: UIViewController {
                "width": size.width, "height": size.height])
         let id = nextTransitionID
         nextTransitionID += 1
+        let delta = atan2(transform.b, transform.a)
+        // UIKit supplies the change from the last model orientation. During
+        // an interruption, restart from the guide's visible position.
+        let destination = nativeTurnGuide.center.x + delta
+        let start = transitionsInFlight.isEmpty ? nativeTurnGuide.center.x : presentedNativeAngle
+        let remaining = atan2(sin(destination - start), cos(destination - start))
+        nativeTurnGuide.layer.removeAllAnimations()
+        nativeTurnGuide.center.x = start
         transitionsInFlight.insert(id)
         if !coordinator.animate(alongsideTransition: { [weak self] _ in
+            self?.nativeTurnGuide.center.x = start + remaining
             self?.geometryChanged()
         }, completion: { [weak self] context in
             self?.transitionsInFlight.remove(id)
@@ -264,17 +278,9 @@ final class LabController: UIViewController {
     }
 
     private func configure(_ button: UIButton, _ text: String, _ action: Selector) {
-        var c = UIButton.Configuration.filled()
-        c.title = text
-        c.baseBackgroundColor = UIColor(white: 0.05, alpha: 0.94)
-        c.baseForegroundColor = .systemYellow
-        c.cornerStyle = .medium
-        c.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = .boldSystemFont(ofSize: 12); return a
-        }
-        button.configuration = c
+        button.setTitle(text, for: .normal)
         button.addTarget(self, action: action, for: .touchUpInside)
-        hud.addSubview(button)
+        menu.addSubview(button)
     }
 
     @objc private func physicalChanged() {
@@ -289,7 +295,9 @@ final class LabController: UIViewController {
     @objc private func modeChanged(_ sender: UISegmentedControl) {
         let modes = sender === mode ? LabMode.controls : LabMode.handoffs
         guard modes.indices.contains(sender.selectedSegmentIndex) else { return }
+        let relativeAngle = atan2(sin(worldAngle), cos(worldAngle))
         selectedMode = modes[sender.selectedSegmentIndex]
+        returningToSystem = !followsWorld && abs(relativeAngle) > 0.001
         (sender === mode ? handoffMode : mode).selectedSegmentIndex = UISegmentedControl.noSegment
         manualPose = nil
         handoff = nil
@@ -297,9 +305,13 @@ final class LabController: UIViewController {
         transitionDuration = nil
         status = "Ready"
         orientationMask = .all
-        angle = nativeAngle
+        // Start the new mode at the pose that was actually on screen.
+        angle = nativeAngle + relativeAngle
         startAngle = angle
         target = angle
+        turnProgress = 1
+        settledFrameSubmitted = false
+        updateMenuMode(animated: true)
         record("mode selected")
         setNeedsUpdateOfPrefersInterfaceOrientationLocked()
         setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -329,7 +341,7 @@ final class LabController: UIViewController {
     }
     @objc private func togglePause() {
         road.travelPaused.toggle()
-        pause.configuration?.title = road.travelPaused ? "Resume road" : "Pause road"
+        pause.setTitle(road.travelPaused ? "Resume road" : "Pause road", for: .normal)
     }
     @objc private func background() { active = false; previousTime = 0 }
     @objc private func enteredBackground() {
@@ -358,7 +370,8 @@ final class LabController: UIViewController {
         if abs(newTarget - target) > 0.001 {
             startAngle = angle
             target = newTarget
-            turnElapsed = 0
+            turnProgress = 0
+            settledFrameSubmitted = false
         }
     }
 
@@ -420,18 +433,25 @@ final class LabController: UIViewController {
         guard active else { return }
         let dt = previousTime == 0 ? 0 : min(0.05, link.timestamp - previousTime)
         previousTime = link.timestamp
-        turnElapsed += dt
-        let t = min(1, turnElapsed / Double(speed.value))
+        turnProgress = min(1, turnProgress + dt / Double(speed.value))
+        let t = turnProgress
         let ease = t * t * (3 - 2 * t)
         angle = startAngle + (target - startAngle) * ease
+        if t == 1 { returningToSystem = false }
+        if transitionsInFlight.isEmpty { nativeTurnGuide.center.x = nativeAngle }
         if !road.travelPaused { road.distance += dt * 28 }
-        advanceHandoff(at: link.timestamp, worldSettled: t == 1)
+        // Let the road and menu submit their final turned frame before UIKit
+        // can replace the window's orientation.
+        advanceHandoff(at: link.timestamp, worldSettled: t == 1 && settledFrameSubmitted)
         layoutPresentation()
-        road.draw()
         if diagnosticsDirty || link.timestamp - lastReadout > 0.15 {
             lastReadout = link.timestamp
             refreshReadout()
         }
+        road.menuFrame = metalMenuFrame(at: link.timestamp)
+        road.didSubmitFrame = false
+        road.draw()
+        settledFrameSubmitted = t == 1 && road.didSubmitFrame
         if link.timestamp - lastWrite > 1 || lastWrite < 0 {
             lastWrite = link.timestamp
             writeDiagnostics()
@@ -440,62 +460,121 @@ final class LabController: UIViewController {
 
     private func layoutPresentation() {
         guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+        let sceneSize = geometry?.coordinateSpace.bounds.size ?? view.bounds.size
+        if selectedMode == .nonanimated, handoff != nil,
+           (sceneSize.width > sceneSize.height) != (view.bounds.width > view.bounds.height) {
+            // Wait for the scene and root view to agree on the new axes before
+            // replacing the locked-world transform with its native equivalent.
+            return
+        }
         let angle = worldAngle
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         let c = abs(cos(angle)), s = abs(sin(angle))
         // Screen corners transformed into the content axes; continuous through a turn.
         logicalSize = CGSize(width: c * view.bounds.width + s * view.bounds.height,
                              height: s * view.bounds.width + c * view.bounds.height)
-        // UIKit rotates the road and HUD together. The drawable keeps the same
-        // square dimensions across a portrait/landscape swap, so a retained
-        // frame still has the correct aspect ratio and orientation.
+        // The square drawable contains both the road and menu. The masked
+        // UIKit controls use the same transform for touch and accessibility.
         let side = ceil(hypot(view.bounds.width, view.bounds.height))
         let roadBounds = CGRect(x: 0, y: 0, width: side, height: side)
         if road.bounds != roadBounds { road.bounds = roadBounds }
         road.center = center
         let transform = CGAffineTransform(rotationAngle: angle)
         road.transform = transform
-        road.logicalSize = logicalSize
-        hud.bounds = CGRect(origin: .zero, size: logicalSize)
+        hud.bounds = roadBounds
         hud.center = center
         hud.transform = transform
-        // Place controls inside the actual safe physical rectangle projected into content.
-        // A modest inset during diagonal turns keeps the interaction demo readable.
-        let safe = view.bounds.inset(by: view.safeAreaInsets).insetBy(dx: 12, dy: 10)
-        let axisSize = CGSize(width: c * safe.width + s * safe.height,
-                              height: s * safe.width + c * safe.height)
-        let inset: CGFloat = abs(sin(2 * angle)) * min(safe.width, safe.height) * 0.25
-        let width = min(420, max(220, axisSize.width - inset * 2))
-        let x = (logicalSize.width - width) / 2
-        let top = max(16, (logicalSize.height - axisSize.height) / 2 + inset)
-        let short = logicalSize.height < 480
-        titleLabel.frame = CGRect(x: x, y: top, width: width, height: 26)
-        mode.frame = CGRect(x: x, y: top + 32, width: width, height: 34)
-        handoffMode.frame = CGRect(x: x, y: top + 71, width: width, height: 34)
-        readout.frame = CGRect(x: x, y: top + 110, width: width, height: 57)
-        let bottom = logicalSize.height - max(18, (logicalSize.height - axisSize.height) / 2 + inset)
-        let rowY = bottom - 42
-        let gap: CGFloat = 8
-        let half = (width - gap) / 2
-        if short {
-            // Landscape keeps a single compact row of the same actions.
-            let quarter = (width - gap * 3) / 4
-            for (i, b) in [left, right, follow, pause].enumerated() {
-                b.frame = CGRect(x: x + CGFloat(i) * (quarter + gap), y: rowY, width: quarter, height: 40)
-            }
-            speed.frame = CGRect(x: x, y: rowY - 33, width: width, height: 26)
-            speedLabel.frame = CGRect(x: x, y: rowY - 57, width: width, height: 22)
-            hint.isHidden = true
-        } else {
-            left.frame = CGRect(x: x, y: rowY - 48, width: half, height: 40)
-            right.frame = CGRect(x: x + half + gap, y: rowY - 48, width: half, height: 40)
-            follow.frame = CGRect(x: x, y: rowY, width: half, height: 40)
-            pause.frame = CGRect(x: x + half + gap, y: rowY, width: half, height: 40)
-            speed.frame = CGRect(x: x, y: rowY - 83, width: width, height: 26)
-            speedLabel.frame = CGRect(x: x, y: rowY - 108, width: width, height: 22)
-            hint.frame = CGRect(x: x, y: top + 174, width: width, height: 40)
-            hint.isHidden = false
+
+        // In handoff modes the road has already turned. Keep the content
+        // layout at that angle while UIKit rebases the scene and HUD layers.
+        let tilt = followsWorld || returningToSystem ? self.angle : presentedNativeAngle
+        let portraitSize = native.isLandscape ? CGSize(width: sceneSize.height, height: sceneSize.width) : sceneSize
+        // The rotated bounding box grows at diagonal angles. Interpolating
+        // the car's two resting offsets keeps it from following that bulge.
+        let sine = sin(tilt)
+        let sideways = sine * sine
+        let portraitOffset = min(portraitSize.height * 0.12, 150)
+        let landscapeOffset = min(portraitSize.width * 0.12, 150)
+        road.carOffsetY = portraitOffset + (landscapeOffset - portraitOffset) * sideways
+        UIView.performWithoutAnimation { layoutMenu(portraitSize: portraitSize, tilt: tilt) }
+    }
+
+    private var presentedNativeAngle: CGFloat {
+        guard !transitionsInFlight.isEmpty else { return nativeAngle }
+        return nativeTurnGuide.layer.presentation()?.position.x ?? nativeTurnGuide.center.x
+    }
+
+    private func layoutMenu(portraitSize: CGSize, tilt: CGFloat) {
+        // Reserve the same margin on every edge so UIKit can move the Home
+        // indicator without giving the already-turned menu a new destination.
+        let insets = view.safeAreaInsets
+        if menuSafeMargin == nil, insets != .zero {
+            menuSafeMargin = max(insets.top, insets.bottom, insets.left, insets.right) + 10
         }
+        let margin = menuSafeMargin ?? 40
+        let viewport = CGSize(width: max(1, portraitSize.width - 2 * margin),
+                              height: max(1, portraitSize.height - 2 * margin))
+        let layout = MenuLayout(viewport: viewport, angle: tilt)
+        menuLayout = layout
+        menu.bounds = CGRect(origin: .zero, size: layout.size)
+        menu.center = CGPoint(x: hud.bounds.midX, y: hud.bounds.midY)
+        menu.transform = CGAffineTransform(scaleX: layout.scale, y: layout.scale)
+        titleLabel.frame = layout.title
+        mode.frame = layout.mode
+        handoffMode.frame = layout.handoffMode
+        readout.frame = layout.readout
+        hint.frame = layout.hint
+        hint.alpha = layout.hintOpacity
+        hint.accessibilityElementsHidden = layout.hintOpacity < 0.01
+        left.frame = layout.left
+        right.frame = layout.right
+        follow.frame = layout.follow
+        pause.frame = layout.pause
+        speed.frame = layout.slider
+        speedLabel.frame = layout.speedLabel
+    }
+
+    private func updateMenuMode(animated: Bool) {
+        let text = selectedMode.usesHandoff
+            ? "Turn the device. After the road settles,\nswipe Home from the new bottom edge."
+            : "Turn the device to compare with the handoff modes.\nDrag on the road to steer."
+        if text != hint.text {
+            previousHint = hint.text ?? ""
+            hintChangedAt = animated ? CACurrentMediaTime() : 0
+            hint.text = text
+        }
+        if left.isEnabled != worldOnly {
+            let now = CACurrentMediaTime()
+            manualFadeFrom = manualOpacity(at: now, enabled: left.isEnabled)
+            manualFadeStart = animated ? now : 0
+            for button in [left, right, follow] { button.isEnabled = worldOnly }
+        }
+    }
+
+    private func manualOpacity(at now: CFTimeInterval, enabled: Bool) -> CGFloat {
+        let progress = CGFloat(min(1, max(0, (now - manualFadeStart) / 0.2)))
+        return manualFadeFrom + ((enabled ? 1 : 0) - manualFadeFrom) * progress
+    }
+
+    private func metalMenuFrame(at now: CFTimeInterval) -> MetalMenuFrame? {
+        guard let layout = menuLayout else { return nil }
+        let track = speed.trackRect(forBounds: speed.bounds)
+        let thumb = speed.thumbRect(forBounds: speed.bounds, trackRect: track, value: speed.value)
+        let opacity = manualOpacity(at: now, enabled: worldOnly)
+        let actions = [(left, layout.left, opacity), (right, layout.right, opacity),
+                       (follow, layout.follow, opacity), (pause, layout.pause, 1)].map { button, rect, opacity in
+            MetalMenuFrame.Action(title: button.title(for: .normal) ?? "", rect: rect,
+                                  opacity: opacity, pressed: button.isHighlighted)
+        }
+        return MetalMenuFrame(
+            layout: layout, title: titleLabel.text ?? "", modeTitles: LabMode.controls.map(\.rawValue),
+            handoffTitles: LabMode.handoffs.map(\.rawValue), selectedMode: selectedMode.rawValue,
+            diagnostics: readout.text ?? "", diagnosticsWarning: followsWorld && !locked && handoff == nil,
+            duration: speedLabel.text ?? "", hint: hint.text ?? "", previousHint: previousHint,
+            hintBlend: CGFloat(min(1, max(0, (now - hintChangedAt) / 0.2))),
+            actions: actions,
+            sliderTrack: track.offsetBy(dx: layout.slider.minX, dy: layout.slider.minY),
+            sliderThumb: thumb.offsetBy(dx: layout.slider.minX, dy: layout.slider.minY))
     }
 
     private func refreshReadout() {
@@ -507,11 +586,6 @@ final class LabController: UIViewController {
         let degrees = Int((worldAngle * 180 / .pi).rounded()) % 360
         readout.text = "iOS: \(nativeLabel) · \(lockLabel) · \(nativeChanges) turns\n\(detail)\(duration)\nWorld: \(degrees)° · \(Int(road.distance)) m · \(backgroundCount) exits"
         readout.accessibilityValue = diagnosticsString(includeEvents: false)
-        readout.textColor = followsWorld && !locked && handoff == nil ? .systemOrange : .white
-        hint.text = selectedMode.usesHandoff
-            ? "Turn the device. After the road settles,\nswipe Home from the new bottom edge."
-            : "Turn the device to compare with the handoff modes.\nDrag on the road to steer."
-        for button in [left, right, follow] { button.isEnabled = worldOnly }
     }
 
     private func record(_ event: String, extra: [String: Any] = [:]) {
@@ -562,9 +636,12 @@ final class RoadSurface: MTKView, MTKViewDelegate {
     var distance: Double = 0
     var travelPaused = false
     var steeringX: CGFloat = 0
-    var logicalSize = CGSize.zero
+    var carOffsetY: CGFloat = 0
+    fileprivate var menuFrame: MetalMenuFrame?
+    var didSubmitFrame = false
     private let commands: MTLCommandQueue?
     private let pipeline: MTLRenderPipelineState?
+    private let menuRenderer: MetalMenuRenderer?
 
     init() {
         let device = MTLCreateSystemDefaultDevice()
@@ -575,6 +652,11 @@ final class RoadSurface: MTKView, MTKViewDelegate {
         descriptor.fragmentFunction = library?.makeFunction(name: "labRoad")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         pipeline = try? device?.makeRenderPipelineState(descriptor: descriptor)
+        if let device, let library {
+            menuRenderer = MetalMenuRenderer(device: device, library: library)
+        } else {
+            menuRenderer = nil
+        }
         super.init(frame: .zero, device: device)
         colorPixelFormat = .bgra8Unorm
         isPaused = true
@@ -590,13 +672,15 @@ final class RoadSurface: MTKView, MTKViewDelegate {
               let descriptor = currentRenderPassDescriptor, let drawable = currentDrawable,
               let encoder = command.makeRenderCommandEncoder(descriptor: descriptor) else { return }
         var viewport = SIMD2<Float>(Float(bounds.width), Float(bounds.height))
-        var world = SIMD4<Float>(Float(distance), Float(steeringX), Float(min(logicalSize.height * 0.12, 150)), 0)
+        var world = SIMD4<Float>(Float(distance), Float(steeringX), Float(carOffsetY), 0)
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&viewport, length: MemoryLayout.size(ofValue: viewport), index: 0)
         encoder.setFragmentBytes(&world, length: MemoryLayout.size(ofValue: world), index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        if let menuFrame { menuRenderer?.draw(menuFrame, viewport: viewport, encoder: encoder) }
         encoder.endEncoding()
         command.present(drawable)
         command.commit()
+        didSubmitFrame = true
     }
 }

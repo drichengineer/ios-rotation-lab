@@ -54,3 +54,38 @@ fragment float4 labRoad(LabVertex input [[stage_in]],
     color = vehicle(color, p - float2(45 + world.y, world.z), float3(1, 0.72, 0.07));
     return float4(color, 1);
 }
+
+struct MenuQuad {
+    float4 rect;
+    float4 rgba;
+    float4 parameters;
+};
+
+struct MenuVertex {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex MenuVertex menuVertex(uint index [[vertex_id]], constant MenuQuad &quad [[buffer(0)]]) {
+    const float2 corners[] = { float2(0, 0), float2(0, 1), float2(1, 0), float2(1, 1) };
+    const float2 uv = corners[index];
+    const float2 point = quad.rect.xy + uv * quad.rect.zw;
+    return { float4(point / quad.parameters.xy * float2(2, -2), 0, 1), uv };
+}
+
+fragment float4 menuFragment(MenuVertex input [[stage_in]], constant MenuQuad &quad [[buffer(0)]],
+                             texture2d<float> textMask [[texture(0)]]) {
+    float coverage;
+    if (quad.parameters.w > 0) {
+        constexpr sampler linearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+        coverage = textMask.sample(linearSampler, input.uv).a;
+    } else {
+        const float radius = min(quad.parameters.z, min(quad.rect.z, quad.rect.w) / 2);
+        const float2 halfSize = quad.rect.zw / 2;
+        const float2 q = abs((input.uv - 0.5) * quad.rect.zw) - halfSize + radius;
+        const float distance = length(max(q, float2(0))) + min(max(q.x, q.y), 0.0) - radius;
+        const float pixel = max(fwidth(distance), 0.001);
+        coverage = 1 - smoothstep(-pixel / 2, pixel / 2, distance);
+    }
+    return float4(quad.rgba.rgb, quad.rgba.a * coverage);
+}

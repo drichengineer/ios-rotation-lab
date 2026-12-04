@@ -56,6 +56,182 @@ final class RotationLabTests: XCTestCase {
         app.terminate()
     }
 
+    func testMenuControlsThroughManualTurnAndReturn() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["rotationDiagnostics"].waitForExistence(timeout: 10))
+        try waitForState(app) {
+            $0["locked"] as? Bool == true && $0["physicalPose"] as? Int == 0
+        }
+
+        let slider = app.sliders["Rotation duration"]
+        slider.adjust(toNormalizedSliderPosition: 1)
+        let actions = ["Turn left", "Turn right", "Follow device", "Pause road"].map { app.buttons[$0] }
+        let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Turn the device to compare")).firstMatch
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(hint.exists)
+        let portraitFrames = actions.map { $0.frame }
+        let selectedMode = app.segmentedControls["rotationMode"].buttons["World only"]
+        try assertSelectionIsDrawn(app, selection: selectedMode.frame, window: window)
+
+        func waitForSettledMenu(at degrees: Double) throws {
+            try waitForState(app) { abs(($0["angleDegrees"] as? Double ?? -999) - degrees) < 0.01 }
+            // Keep each settled layout on screen for at least half a second of road travel.
+            let distance = try XCTUnwrap(state(app)["distance"] as? Double)
+            try waitForState(app) { ($0["distance"] as? Double ?? 0) >= distance + 14 }
+            for control in actions + [slider] {
+                XCTAssertTrue(control.isHittable, control.label)
+                XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(control.frame), control.label)
+            }
+        }
+
+        actions[0].tap()
+        try waitForSettledMenu(at: 90)
+        try assertSelectionIsDrawn(app, selection: selectedMode.frame, window: window)
+        XCTAssertEqual(hint.exists, window.width >= 480)
+        if window.width < 480 {
+            // In the locked portrait window, the rotated compact row runs down the screen.
+            let frames = actions.map { $0.frame }
+            for (previous, next) in zip(frames, frames.dropFirst()) {
+                XCTAssertEqual(previous.midX, next.midX, accuracy: 1)
+                XCTAssertLessThanOrEqual(previous.maxY, next.minY + 1)
+            }
+        }
+
+        app.buttons["Follow device"].tap()
+        try waitForSettledMenu(at: 0)
+        XCTAssertTrue(hint.exists)
+        for (action, original) in zip(actions, portraitFrames) {
+            let returned = action.frame
+            XCTAssertEqual(returned.midX, original.midX, accuracy: 1, action.label)
+            XCTAssertEqual(returned.midY, original.midY, accuracy: 1, action.label)
+            XCTAssertEqual(returned.size, original.size, action.label)
+        }
+
+        app.buttons["Turn right"].tap()
+        try waitForSettledMenu(at: -90)
+        app.segmentedControls["rotationMode"].buttons["System"].tap()
+        try waitForState(app) {
+            $0["mode"] as? String == "System" && $0["locked"] as? Bool == false
+                && $0["native"] as? Int == UIInterfaceOrientation.portrait.rawValue
+                && $0["angleDegrees"] as? Double == 0 && $0["manualPose"] as? Int == -1
+        }
+        for button in ["Turn left", "Turn right", "Follow device"] {
+            XCTAssertFalse(app.buttons[button].isEnabled, button)
+        }
+        app.buttons["Pause road"].tap()
+        XCTAssertTrue(app.buttons["Resume road"].exists)
+        app.buttons["Resume road"].tap()
+        XCTAssertTrue(app.buttons["Pause road"].exists)
+    }
+
+    private func assertSelectionIsDrawn(_ app: XCUIApplication, selection: CGRect, window: CGRect) throws {
+        let screenshot = try XCTUnwrap(app.screenshot().image.cgImage)
+        let scaleX = CGFloat(screenshot.width) / window.width
+        let scaleY = CGFloat(screenshot.height) / window.height
+        let interior = selection.insetBy(dx: selection.width * 0.2, dy: selection.height * 0.2)
+        let region = CGRect(x: (interior.minX - window.minX) * scaleX,
+                            y: (interior.minY - window.minY) * scaleY,
+                            width: interior.width * scaleX, height: interior.height * scaleY)
+        let crop = try XCTUnwrap(screenshot.cropping(to: region))
+        var rgba = [UInt8](repeating: 0, count: 16 * 16 * 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 16, height: 16,
+                                                  bitsPerComponent: 8, bytesPerRow: 64,
+                                                  space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        let gold = stride(from: 0, to: rgba.count, by: 4).count {
+            rgba[$0] > 220 && rgba[$0 + 1] > 140 && rgba[$0 + 2] < 90
+        }
+        XCTAssertGreaterThan(gold, 100, "The active menu segment should be visible in the rendered frame")
+    }
+
+    func testMenuFramesAndHintFadeThroughoutTurns() {
+        continueAfterFailure = false
+        let phone = CGSize(width: 365, height: 700)
+        let pad = CGSize(width: 785, height: 1050)
+        for viewport in [phone, pad] {
+            let safeBounds = CGRect(origin: .zero, size: viewport).insetBy(dx: -0.01, dy: -0.01)
+            var previousCorners: [CGPoint] = []
+            var previousOpacity: CGFloat?
+            // Landscape left through portrait to landscape right, in half-degree steps.
+            for step in -180...180 {
+                let angle = CGFloat(step) * .pi / 360
+                let layout = MenuLayout(viewport: viewport, angle: angle)
+                let controls = [layout.title, layout.mode, layout.handoffMode, layout.readout, layout.hint,
+                                layout.speedLabel, layout.slider, layout.left, layout.right, layout.follow, layout.pause]
+                let context = "\(viewport) at \(CGFloat(step) / 2)°"
+                let transform = CGAffineTransform(translationX: viewport.width / 2, y: viewport.height / 2)
+                    .rotated(by: angle)
+                    .scaledBy(x: layout.scale, y: layout.scale)
+                    .translatedBy(x: -layout.size.width / 2, y: -layout.size.height / 2)
+
+
+                var corners: [CGPoint] = []
+                for (index, frame) in controls.enumerated() {
+                    XCTAssertTrue(safeBounds.contains(frame.applying(transform)), context)
+                    for other in controls.dropFirst(index + 1) {
+                        XCTAssertFalse(frame.intersects(other), context)
+                    }
+                    for x in [frame.minX, frame.maxX] {
+                        for y in [frame.minY, frame.maxY] {
+                            corners.append(CGPoint(x: x, y: y).applying(transform))
+                        }
+                    }
+                }
+                for (old, new) in zip(previousCorners, corners) {
+                    XCTAssertLessThan(hypot(new.x - old.x, new.y - old.y), 10, context)
+                }
+                previousCorners = corners
+
+                let opacity = layout.hintOpacity
+                if abs(step) == 180 || step == 0 || viewport == pad {
+                    XCTAssertEqual(opacity, viewport == phone && abs(step) == 180 ? 0 : 1, accuracy: 0.001, context)
+                }
+                if let previousOpacity {
+                    let change = step <= 0 ? opacity - previousOpacity : previousOpacity - opacity
+                    XCTAssertGreaterThanOrEqual(change, -0.0001, context)
+                    XCTAssertLessThan(change, 0.03, context)
+                }
+                previousOpacity = opacity
+            }
+        }
+    }
+
+    func testMenuControlsFollowDirectPathsBetweenPoses() {
+        let phone = CGSize(width: 290, height: 812)
+        let pad = CGSize(width: 785, height: 1050)
+        for viewport in [phone, pad] {
+            func screenCenters(at angle: CGFloat) -> [CGPoint] {
+                let layout = MenuLayout(viewport: viewport, angle: angle)
+                let transform = CGAffineTransform(rotationAngle: angle)
+                    .scaledBy(x: layout.scale, y: layout.scale)
+                    .translatedBy(x: -layout.size.width / 2, y: -layout.size.height / 2)
+                return [layout.title, layout.mode, layout.handoffMode, layout.readout, layout.hint,
+                        layout.speedLabel, layout.slider, layout.left, layout.right, layout.follow, layout.pause]
+                    .map { CGPoint(x: $0.midX, y: $0.midY).applying(transform) }
+            }
+            for quadrant in -2..<2 {
+                let start = CGFloat(quadrant) * .pi / 2
+                let from = screenCenters(at: start)
+                let to = screenCenters(at: start + .pi / 2)
+                for degree in 1..<90 {
+                    let offset = CGFloat(degree) * .pi / 180
+                    let sine = sin(offset)
+                    let progress = sine / (cos(offset) + sine)
+                    for ((a, b), actual) in zip(zip(from, to), screenCenters(at: start + offset)) {
+                        XCTAssertEqual(actual.x, a.x + (b.x - a.x) * progress, accuracy: 0.01)
+                        XCTAssertEqual(actual.y, a.y + (b.y - a.y) * progress, accuracy: 0.01)
+                    }
+                }
+            }
+        }
+    }
+
     func testSystemComparisonThenLockCurrentLandscape() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

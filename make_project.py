@@ -16,7 +16,7 @@ add(1, {'isa':'PBXProject','attributes':{'BuildIndependentTargetsInParallel':'YE
         'buildConfigurationList':ref(20),'compatibilityVersion':'Xcode 14.0','developmentRegion':'en',
         'hasScannedForEncodings':'0','knownRegions':['en','Base'],'mainGroup':ref(2),'productRefGroup':ref(3),
         'projectDirPath':'','projectRoot':'','targets':[ref(10),ref(11)]})
-add(2,{'isa':'PBXGroup','children':[ref(4),ref(9),ref(5),ref(8),ref(3)],'sourceTree':'<group>'})
+add(2,{'isa':'PBXGroup','children':[ref(4),ref(12),ref(13),ref(9),ref(5),ref(8),ref(3)],'sourceTree':'<group>'})
 add(3,{'isa':'PBXGroup','children':[ref(6),ref(7)],'name':'Products','sourceTree':'<group>'})
 add(4,{'isa':'PBXFileReference','lastKnownFileType':'sourcecode.swift','path':'App/RotationLab.swift','sourceTree':'<group>'})
 add(5,{'isa':'PBXFileReference','lastKnownFileType':'sourcecode.swift','path':'Tests/RotationLabTests.swift','sourceTree':'<group>'})
@@ -24,8 +24,10 @@ add(6,{'isa':'PBXFileReference','explicitFileType':'wrapper.application','includ
 add(7,{'isa':'PBXFileReference','explicitFileType':'wrapper.cfbundle','includeInIndex':'0','path':'RotationLabTests.xctest','sourceTree':'BUILT_PRODUCTS_DIR'})
 add(8,{'isa':'PBXFileReference','lastKnownFileType':'folder.assetcatalog','path':'App/Assets.xcassets','sourceTree':'<group>'})
 add(9,{'isa':'PBXFileReference','lastKnownFileType':'sourcecode.metal','path':'App/Road.metal','sourceTree':'<group>'})
-for n,fileref in [(30,4),(31,5),(32,8),(33,9)]:add(n,{'isa':'PBXBuildFile','fileRef':ref(fileref)})
-for n,isa,files in [(40,'PBXSourcesBuildPhase',[30,33]),(41,'PBXSourcesBuildPhase',[31]),(42,'PBXFrameworksBuildPhase',[]),(43,'PBXFrameworksBuildPhase',[]),(44,'PBXResourcesBuildPhase',[32]),(45,'PBXResourcesBuildPhase',[])]:
+add(12,{'isa':'PBXFileReference','lastKnownFileType':'sourcecode.swift','path':'App/MenuLayout.swift','sourceTree':'<group>'})
+add(13,{'isa':'PBXFileReference','lastKnownFileType':'sourcecode.swift','path':'App/MetalMenu.swift','sourceTree':'<group>'})
+for n,fileref in [(30,4),(31,5),(32,8),(33,9),(34,12),(35,12),(36,13)]:add(n,{'isa':'PBXBuildFile','fileRef':ref(fileref)})
+for n,isa,files in [(40,'PBXSourcesBuildPhase',[30,33,34,36]),(41,'PBXSourcesBuildPhase',[31,35]),(42,'PBXFrameworksBuildPhase',[]),(43,'PBXFrameworksBuildPhase',[]),(44,'PBXResourcesBuildPhase',[32]),(45,'PBXResourcesBuildPhase',[])]:
  add(n,{'isa':isa,'buildActionMask':'2147483647','files':[ref(x) for x in files],'runOnlyForDeploymentPostprocessing':'0'})
 add(10,{'isa':'PBXNativeTarget','buildConfigurationList':ref(21),'buildPhases':[ref(40),ref(42),ref(44)],'buildRules':[],'dependencies':[],
         'name':'RotationLab','productName':'RotationLab','productReference':ref(6),'productType':'com.apple.product-type.application'})

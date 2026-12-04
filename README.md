@@ -25,7 +25,7 @@ On iPhone, the lab keeps the last supported pose when you turn the device upside
 
 ## Watch the rotation
 
-These clips were recorded on an iPhone simulator. In the first two, the simulator goes from portrait to landscape and back. Compare the **iOS** readout and the system turn count.
+These iPhone simulator clips predate the current menu animation. In the first two, the simulator goes from portrait to landscape and back. Compare the **iOS** readout and the system turn count.
 
 | World only | System |
 | --- | --- |
@@ -53,6 +53,8 @@ The two rows at the top form one mode selector. The highlighted option is active
 UIKit decides whether the scene can be locked. The scene must fill the screen, be centered, and be unobscured by another scene for UIKit to consider the request. On iPad, maximize the app and clear overlapping windows if the lab says **Needs scene lock · use full screen**. [Apple’s scene orientation lock documentation](https://developer.apple.com/documentation/uikit/uiviewcontroller/prefersinterfaceorientationlocked)
 
 ## Road controls
+
+During a turn, the menu controls travel directly between their resting positions. Compact screens keep the four action buttons in one row and fade the hint out in landscape. Selecting **System** during a manual preview eases the road and controls back into alignment with iOS.
 
 | Control | How to use it |
 | --- | --- |
@@ -89,7 +91,7 @@ The second line can also show one of these results.
 
 ## For developers
 
-The road and its drawable are drawn with Metal. UIKit handles the window, controls, and orientation changes. The lab keeps a square Metal drawable across a portrait-to-landscape swap and rotates the road layer with the controls so a retained frame keeps its aspect ratio. [Metal road source](App/Road.metal) · [UIKit controller](App/RotationLab.swift)
+Metal draws the road, scenery, and menu into one square drawable. UIKit handles the window, orientation changes, touch input, and accessibility. The native controls share the menu's geometry, and text masks are rasterized when their strings change. The drawable keeps its dimensions across a portrait-to-landscape swap. [Metal shaders](App/Road.metal) · [Menu renderer](App/MetalMenu.swift) · [UIKit controller](App/RotationLab.swift)
 
 The app saves recent orientation, lock, handoff, and background events to `Documents/rotation-lab.json` inside its app container. Use **Product > Test** in Xcode to run the XCTest suite. Set up signing for the **RotationLabTests** target as well when testing on a physical device. The landscape Home-swipe test compares against **System** and reports a skip if the synthesized swipe fails in both modes. Use a physical device for the final gesture and screen-recording checks. [UI tests](Tests/RotationLabTests.swift)
 

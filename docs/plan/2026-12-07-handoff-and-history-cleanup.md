@@ -2,7 +2,7 @@
 
 ## Status
 
-App changes approved. Public history cleanup awaits a separate one-time exception to the repository’s history-rewrite rule.
+App changes and the authorized rewrite of public `main` are complete. GitHub still serves superseded commits by hash. Any request to remove those copies requires separate authorization.
 
 ## Why
 
@@ -26,3 +26,4 @@ A newer physical pose can leave an older UIKit handoff pending. The Home-swipe h
 - Rotation Lab supersedes older handoffs on a pose change and ties callbacks and diagnostic events to their attempt. A new request waits for the latest rendered pose, the scene lock, and any in-flight UIKit transition.
 - The Home-swipe hint now uses the **iOS** readout. UI tests compare exact rendered poses, sample again after six seconds, and cover a second turn both in the foreground and across backgrounding.
 - All three focused handoff tests passed on both iPhone and iPad simulators. UIKit reported 0.000 seconds for the matched No animation handoffs. Deliberately delayed UIKit callbacks, per-frame artifacts, and the physical Home gesture remain unverified.
+- The history rewrite preserved the current file tree and every unaffected earlier commit. The reachable-history audit passed, and GitHub advertises the rewritten branch.

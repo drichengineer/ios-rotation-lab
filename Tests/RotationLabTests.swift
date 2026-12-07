@@ -281,6 +281,7 @@ final class RotationLabTests: XCTestCase {
             for (pose, expected) in [(UIDeviceOrientation.landscapeLeft, UIInterfaceOrientation.landscapeRight),
                                      (.landscapeRight, .landscapeLeft), (.portrait, .portrait)] {
                 let before = try state(app)
+                let lateSample = Date().addingTimeInterval(6)
                 XCUIDevice.shared.orientation = pose
                 let willAttempt = before["native"] as? Int != expected.rawValue
                 try waitForState(app) {
@@ -295,12 +296,9 @@ final class RotationLabTests: XCTestCase {
                 XCTAssertEqual(result["drawableHeight"] as? Double, before["drawableHeight"] as? Double)
                 let status = try XCTUnwrap(result["result"] as? String)
                 let matched = result["native"] as? Int == expected.rawValue
-                let angle = try XCTUnwrap(result["angleDegrees"] as? Double)
-                if matched {
-                    XCTAssertLessThan(min(abs(angle), 360 - abs(angle)), 1)
-                } else {
+                try assertRenderedPose(pose, in: result)
+                if !matched {
                     XCTAssertTrue(["Geometry request denied", "Interface did not match"].contains(status), status)
-                    XCTAssertGreaterThan(abs(angle), 80)
                 }
                 let diagnostics = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
                 let evidence = XCTAttachment(data: diagnostics, uniformTypeIdentifier: "public.json")
@@ -311,6 +309,10 @@ final class RotationLabTests: XCTestCase {
                 screenshot.name = "\(mode) · \(pose.rawValue)"
                 screenshot.lifetime = .keepAlways
                 add(screenshot)
+                try waitForState(app) { _ in Date() >= lateSample }
+                let held = try state(app)
+                try assertRenderedPose(pose, in: held)
+                XCTAssertEqual(held["locked"] as? Bool, true)
             }
             let exits = try state(app)["backgroundCount"] as? Int ?? 0
             XCUIDevice.shared.press(.home)
@@ -318,6 +320,58 @@ final class RotationLabTests: XCTestCase {
             app.activate()
             try waitForState(app) { ($0["backgroundCount"] as? Int ?? 0) > exits }
         }
+    }
+
+    func testNewPoseSupersedesPendingHandoff() throws {
+        try checkSupersession(backgrounding: false)
+    }
+
+    func testNewPoseSupersedesPendingHandoffAfterBackgrounding() throws {
+        try checkSupersession(backgrounding: true)
+    }
+
+    private func checkSupersession(backgrounding: Bool) throws {
+        continueAfterFailure = false
+        let device = XCUIDevice.shared
+        device.orientation = .portrait
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["rotationDiagnostics"].waitForExistence(timeout: 10))
+        app.segmentedControls["handoffMode"].buttons["No animation"].tap()
+        try waitForState(app) { $0["mode"] as? String == "No animation" && $0["locked"] as? Bool == true }
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "orientation shown on the iOS line")).firstMatch.exists)
+
+        device.orientation = .landscapeLeft
+        var pendingID = 0
+        let deadline = Date().addingTimeInterval(1.5)
+        while pendingID == 0, Date() < deadline {
+            pendingID = try state(app)["handoffID"] as? Int ?? 0
+            if pendingID == 0 { Thread.sleep(forTimeInterval: 0.05) }
+        }
+        try XCTSkipIf(pendingID == 0, "UIKit did not leave the first handoff pending long enough to interrupt it")
+
+        if backgrounding { device.press(.home) }
+        device.orientation = .landscapeRight
+        if backgrounding { app.activate() }
+        try waitForState(app) { $0["physicalPose"] as? Int == self.labPose(.landscapeRight) }
+        let changed = try state(app)
+        XCTAssertGreaterThan(changed["handoffSupersessions"] as? Int ?? 0, 0)
+        XCTAssertNotEqual(changed["handoffID"] as? Int, pendingID)
+        if backgrounding { XCTAssertGreaterThan(changed["backgroundCount"] as? Int ?? 0, 0) }
+        let lateSample = Date().addingTimeInterval(6)
+        try waitForState(app) {
+            Date() >= lateSample && $0["handoffPending"] as? Bool == false && $0["locked"] as? Bool == true
+        }
+        try assertRenderedPose(.landscapeRight, in: state(app))
+    }
+
+    private func assertRenderedPose(_ pose: UIDeviceOrientation, in diagnostics: [String: Any]) throws {
+        let native = try XCTUnwrap(diagnostics["native"] as? Int)
+        let nativeOrientations: [UIInterfaceOrientation] = [.portrait, .landscapeRight, .portraitUpsideDown, .landscapeLeft]
+        let nativeQuarterTurn = try XCTUnwrap(nativeOrientations.firstIndex { $0.rawValue == native })
+        let relative = try XCTUnwrap(diagnostics["angleDegrees"] as? Double)
+        let error = (Double(nativeQuarterTurn - labPose(pose)) * 90 + relative).remainder(dividingBy: 360)
+        XCTAssertEqual(error, 0, accuracy: 1, "Rendered pose for \(pose): \(diagnostics)")
     }
 
     func testLandscapeHomeSwipeAfterNonanimatedHandoff() throws {
@@ -398,6 +452,7 @@ final class RotationLabTests: XCTestCase {
     private func labPose(_ orientation: UIDeviceOrientation) -> Int {
         switch orientation {
         case .landscapeLeft: return 1
+        case .portraitUpsideDown: return 2
         case .landscapeRight: return 3
         default: return 0
         }

@@ -84,6 +84,7 @@ private enum LabPose: Int {
 /// Coordinates rendering, controls, and orientation handoff.
 final class LabController: UIViewController {
     private struct Handoff {
+        let id: Int
         let pose: LabPose
         let started: CFTimeInterval
         var requestedGeometry = false
@@ -119,6 +120,7 @@ final class LabController: UIViewController {
     private var returningToSystem = false
     private var handoff: Handoff?
     private var handoffAttempts = 0
+    private var handoffSupersessions = 0
     private var attemptedPose: LabPose?
     private var orientationMask: UIInterfaceOrientationMask = .all
     private var observedLock = false
@@ -250,7 +252,8 @@ final class LabController: UIViewController {
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         let transform = coordinator.targetTransform
-        if handoff != nil { transitionDuration = coordinator.transitionDuration }
+        let handoffID = handoff?.id
+        let duration = coordinator.transitionDuration
         record("UIKit transition", extra: ["seconds": coordinator.transitionDuration,
                "degrees": atan2(transform.b, transform.a) * 180 / .pi,
                "width": size.width, "height": size.height])
@@ -269,11 +272,20 @@ final class LabController: UIViewController {
             self?.nativeTurnGuide.center.x = start + remaining
             self?.geometryChanged()
         }, completion: { [weak self] context in
-            self?.transitionsInFlight.remove(id)
-            self?.geometryChanged()
-            self?.record(context.isCancelled ? "UIKit cancelled" : "UIKit completed")
+            guard let self else { return }
+            self.transitionsInFlight.remove(id)
+            if !context.isCancelled, let current = self.handoff,
+               current.id == handoffID, current.pose.interface == self.native {
+                self.transitionDuration = duration
+            }
+            self.geometryChanged()
+            self.record(context.isCancelled ? "UIKit cancelled" : "UIKit completed",
+                        extra: ["handoffID": handoffID ?? 0])
         }) {
             transitionsInFlight.remove(id)
+            if let current = handoff, current.id == handoffID, current.pose.interface == native {
+                transitionDuration = duration
+            }
         }
     }
 
@@ -289,6 +301,24 @@ final class LabController: UIViewController {
             physicalPose = pose
             attemptedPose = nil
             record("device turned")
+            if let current = handoff, current.pose != pose {
+                handoffSupersessions += 1
+                record("handoff superseded")
+                handoff = nil
+                transitionDuration = nil
+                status = "Ready"
+                if selectedMode == .nonanimated {
+                    // Withdraw the superseded mask while the current scene
+                    // relocks. The next request supplies the new target.
+                    orientationMask = LabPose.allMatching(native)?.mask ?? .all
+                    UIView.performWithoutAnimation {
+                        setNeedsUpdateOfPrefersInterfaceOrientationLocked()
+                        setNeedsUpdateOfSupportedInterfaceOrientations()
+                    }
+                } else {
+                    setNeedsUpdateOfPrefersInterfaceOrientationLocked()
+                }
+            }
         }
         updateTarget()
     }
@@ -387,17 +417,19 @@ final class LabController: UIViewController {
             }
             return
         }
-        guard selectedMode.usesHandoff, worldSettled, let pose = physicalPose,
+        guard selectedMode.usesHandoff, worldSettled, transitionsInFlight.isEmpty, let pose = physicalPose,
               pose != attemptedPose, pose.interface != native, native != .unknown else { return }
-        attemptedPose = pose
         transitionDuration = nil
         guard locked else {
-            status = "Needs scene lock · use full screen"
-            record("handoff skipped: scene lock unavailable")
+            if status != "Needs scene lock · use full screen" {
+                status = "Needs scene lock · use full screen"
+                record("handoff deferred: scene lock unavailable")
+            }
             return
         }
-        handoff = Handoff(pose: pose, started: now)
+        attemptedPose = pose
         handoffAttempts += 1
+        handoff = Handoff(id: handoffAttempts, pose: pose, started: now)
         status = "Waiting for iOS"
         record("world settled; releasing lock", extra: ["targetNative": pose.interface.rawValue])
         if selectedMode == .nonanimated {
@@ -416,7 +448,7 @@ final class LabController: UIViewController {
         handoff?.requestedGeometry = true
         record("requested scene geometry", extra: ["targetNative": current.pose.interface.rawValue])
         scene.requestGeometryUpdate(.iOS(interfaceOrientations: current.pose.mask)) { [weak self] error in
-            guard let self, self.handoff?.started == current.started else { return }
+            guard let self, self.handoff?.id == current.id else { return }
             self.handoff?.requestError = "Geometry request denied"
             self.record("geometry request denied", extra: ["error": error.localizedDescription])
         }
@@ -461,7 +493,7 @@ final class LabController: UIViewController {
     private func layoutPresentation() {
         guard view.bounds.width > 0, view.bounds.height > 0 else { return }
         let sceneSize = geometry?.coordinateSpace.bounds.size ?? view.bounds.size
-        if selectedMode == .nonanimated, handoff != nil,
+        if selectedMode == .nonanimated,
            (sceneSize.width > sceneSize.height) != (view.bounds.width > view.bounds.height) {
             // Wait for the scene and root view to agree on the new axes before
             // replacing the locked-world transform with its native equivalent.
@@ -536,7 +568,7 @@ final class LabController: UIViewController {
 
     private func updateMenuMode(animated: Bool) {
         let text = selectedMode.usesHandoff
-            ? "Turn the device. After the road settles,\nswipe Home from the new bottom edge."
+            ? "Turn the device. To go Home, use the bottom edge\nfor the orientation shown on the iOS line."
             : "Turn the device to compare with the handoff modes.\nDrag on the road to steer."
         if text != hint.text {
             previousHint = hint.text ?? ""
@@ -593,6 +625,10 @@ final class LabController: UIViewController {
             "mode": selectedMode.rawValue, "native": native.rawValue, "locked": locked,
             "pose": physicalPose?.rawValue ?? -1, "relativeDegrees": worldAngle * 180 / .pi,
             "distance": road.distance]
+        if let handoff, (extra["handoffID"] as? Int ?? handoff.id) == handoff.id {
+            entry["handoffID"] = handoff.id
+            entry["handoffElapsed"] = max(0, CACurrentMediaTime() - handoff.started)
+        }
         entry.merge(extra) { _, new in new }
         events.append(entry)
         if events.count > 100 { events.removeFirst() }
@@ -603,6 +639,7 @@ final class LabController: UIViewController {
         let dictionary: [String: Any] = ["locked": locked, "worldOnly": worldOnly,
             "mode": selectedMode.rawValue, "result": status, "backgroundCount": backgroundCount,
             "handoffPending": handoff != nil, "handoffAttempts": handoffAttempts,
+            "handoffID": handoff?.id ?? 0, "handoffSupersessions": handoffSupersessions,
             "transitionSeconds": transitionDuration ?? -1,
             "native": native.rawValue, "nativeChanges": nativeChanges,
             "angleDegrees": Double((worldAngle * 180 / .pi).truncatingRemainder(dividingBy: 360)),

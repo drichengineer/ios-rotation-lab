@@ -87,7 +87,7 @@ The second line can also show one of these results.
 | **iOS turned before request** | In **Geometry**, iOS reached the target while the lab was waiting for the lock to clear. |
 | **Interface did not match** | The handoff ended before the interface reached the target. Check the **iOS** line before testing the Home gesture. |
 | **Geometry request denied** | UIKit declined the explicit request, and the interface did not reach the target in time. |
-| **Needs scene lock · use full screen** | The lab skipped the handoff because the app’s scene lock was unavailable. |
+| **Needs scene lock · use full screen** | The lab is waiting for UIKit to grant a scene lock before attempting the handoff. |
 
 ## For developers
 

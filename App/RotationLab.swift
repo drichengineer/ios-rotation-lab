@@ -81,7 +81,7 @@ private enum LabPose: Int {
     }
 }
 
-/// Standalone presentation experiment. No game source, accounts, purchases or saves.
+/// Coordinates rendering, controls, and orientation handoff.
 final class LabController: UIViewController {
     private struct Handoff {
         let pose: LabPose
